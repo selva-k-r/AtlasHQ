@@ -381,5 +381,8 @@ def test_eval_metrics_and_question_file():
     questions = yaml.safe_load(Path("eval/tuva_questions.yaml").read_text())["questions"]
     assert len({q["id"] for q in questions}) == len(questions) >= 10
     for q in questions:
+        if q.get("no_answer"):  # trick questions: the right answer is "I couldn't find that"
+            assert "expected" not in q
+            continue
         for rule in q["expected"]:
             ev.matches({}, rule)  # every rule uses a known key

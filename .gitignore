@@ -122,3 +122,6 @@ Thumbs.db
 
 # Cloned source repositories (git_repo sources)
 sources/
+
+# AtlasHQ runtime files
+data/change_events.jsonl

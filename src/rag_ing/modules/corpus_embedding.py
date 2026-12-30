@@ -28,6 +28,9 @@ from ..utils.exceptions import IngestionError
 from ..utils.duplicate_detector import DuplicateDetector
 from ..utils.document_summarizer import DocumentSummarizer
 from ..utils.code_chunker import CodeChunker
+from ..utils.structured_chunkers import chunk_by_structure
+from ..config.atlashq import load_atlashq_config
+from ..ingestion.prepare import IngestPreparer
 from ..utils.embedding_provider import create_embedding_provider, get_embedding_model
 
 logger = logging.getLogger(__name__)
@@ -540,6 +543,10 @@ class CorpusEmbeddingModule:
         """
         strategy = self.chunking_config.strategy
         logger.info(f"Applying {strategy} chunking strategy")
+
+        # Quality checks and PII masking happen before any text is split or embedded
+        preparer = self._get_preparer()
+        documents = preparer.prepare_documents(documents)
         
         if strategy == "recursive":
             chunks = self._recursive_chunking(documents)
@@ -554,7 +561,14 @@ class CorpusEmbeddingModule:
             logger.info(f"Limiting chunks from {len(chunks)} to {max_chunks} for testing")
             chunks = chunks[:max_chunks]
         
-        return chunks
+        # Subject area, allowed groups, chunk ids, branch and commit tags
+        return preparer.finalize_chunks(chunks)
+
+    def _get_preparer(self) -> IngestPreparer:
+        if getattr(self, "_preparer", None) is None:
+            self._atlashq_config = load_atlashq_config()
+            self._preparer = IngestPreparer(self._atlashq_config)
+        return self._preparer
     
     def _recursive_chunking(self, documents: List[Document]) -> List[Document]:
         """Apply recursive character-based chunking with configured parameters.
@@ -568,10 +582,20 @@ class CorpusEmbeddingModule:
             overlap=self.chunking_config.overlap
         )
         
+        structured = bool(getattr(self, "_atlashq_config", {}).get("retrieval", {}).get("structured_chunking", True))
         for doc in documents:
-            # Check if this is a code file from Azure DevOps
+            # Parse, don't slice: headings for docs pages, ast for Python, sqlglot for SQL,
+            # one chunk per dbt model in YAML. Falls through when a file can't be parsed.
+            if structured and doc.metadata.get('type') in ('git_repo', 'docs_site', 'azure_devops_file') \
+                    and not doc.metadata.get('dbt_artifact') and not doc.metadata.get('dbt_name'):
+                parsed = chunk_by_structure(doc.page_content, doc.metadata, self.chunking_config.chunk_size)
+                if parsed:
+                    chunks.extend(Document(page_content=c["content"], metadata=c["metadata"]) for c in parsed)
+                    continue
+
+            # Code from Azure DevOps or any git repo keeps its structure and line numbers
             is_code_file = (
-                doc.metadata.get('type') == 'azure_devops_file' and
+                doc.metadata.get('type') in ('azure_devops_file', 'git_repo') and
                 doc.metadata.get('is_code', False)
             )
             

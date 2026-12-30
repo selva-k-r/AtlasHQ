@@ -134,6 +134,18 @@ class RAGOrchestrator:
             retrieval_result = self.query_retrieval.process_query(query)
             retrieval_time = time.time() - retrieval_start
             
+            # Keep only chunks the caller may read; identity comes from user_context, not the query
+            from .security.access import AccessPolicy, UserContext, NO_ACCESS_MESSAGE
+            from .config.atlashq import load_atlashq_config
+            user = (user_context or {}).get("user") if isinstance(user_context, dict) else None
+            if not isinstance(user, UserContext):
+                user = UserContext.anonymous()
+            policy = AccessPolicy(enabled=load_atlashq_config()["security"].get("access_filter", True))
+            retrieval_result["documents"] = policy.filter_documents(user, retrieval_result["documents"])
+            if not retrieval_result["documents"]:
+                return {"query": query, "response": NO_ACCESS_MESSAGE, "sources": [], "outcome": "no_access",
+                        "metadata": {"query_hash": query_hash}}
+            
             retrieved_docs = retrieval_result["documents"]
             retrieval_stats = retrieval_result["stats"]
             

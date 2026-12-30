@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def matches(metadata: Dict[str, Any], rule: Dict[str, str]) -> bool:
     """True if a retrieved chunk's metadata satisfies one expected-source rule."""
     name = str(metadata.get("dbt_name") or "")
+    if "chunk_id" in rule:  # exact expected chunk, the strictest recall check
+        return str(metadata.get("chunk_id") or "") == rule["chunk_id"]
     if "dbt_name" in rule:
         return name == rule["dbt_name"]
     if "dbt_name_prefix" in rule:
@@ -74,7 +76,8 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "src"))
     from rag_ing.orchestrator import RAGOrchestrator  # imported late: heavy
 
-    questions = yaml.safe_load(Path(args.questions).read_text())["questions"]
+    questions = [q for q in yaml.safe_load(Path(args.questions).read_text())["questions"]
+                 if not q.get("no_answer")]  # no-answer questions are scored by evaluate_answers.py
     rag = RAGOrchestrator(args.config)
 
     ranks: List[Optional[int]] = []

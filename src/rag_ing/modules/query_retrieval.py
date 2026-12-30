@@ -833,9 +833,14 @@ Write 9 variations as a numbered list (1-9). Keep each variation concise and cle
     def _keyword_retrieval(self, query_embedding: List[float], filters: Optional[Dict[str, Any]] = None, k: Optional[int] = None) -> List[Document]:
         """Keyword-based retrieval using BM25-style scoring."""
         retrieval_k = k or self.retrieval_config.top_k
+
+        # Real BM25 index over all stored chunks (built once, rebuilt by reset_bm25_index after ingest)
+        bm25_docs = self._bm25_keyword_search(getattr(self, '_last_query', '') or '', filters, retrieval_k)
+        if bm25_docs is not None:
+            return bm25_docs
         
         try:
-            # For now, simulate keyword retrieval by doing semantic search with keyword boost
+            # Fallback when BM25 is off or the store can't be read: semantic search with keyword boost
             # In a full implementation, this would use BM25 or Elasticsearch
             
             # Extract query text from the embedding context (simplified approach)
@@ -854,6 +859,34 @@ Write 9 variations as a numbered list (1-9). Keep each variation concise and cle
             logger.warning(f"Keyword retrieval failed, using fallback: {e}")
             return self._fallback_retrieval(filters, retrieval_k)
     
+    def reset_bm25_index(self) -> None:
+        """Drop the BM25 index so the next keyword search rebuilds it from the store."""
+        self._bm25_index = None
+
+    def _bm25_keyword_search(self, query_text: str, filters: Optional[Dict[str, Any]], k: int) -> Optional[List[Document]]:
+        """BM25 over every chunk in the vector store. Returns None when unavailable."""
+        try:
+            from ..config.atlashq import load_atlashq_config
+            if not load_atlashq_config().get("retrieval", {}).get("bm25", True) or not query_text.strip():
+                return None
+            from ..retrieval.bm25_index import BM25Index
+            if getattr(self, "_bm25_index", None) is None:
+                collection = getattr(self.vector_store, "_collection", None)
+                if collection is None:
+                    return None
+                data = collection.get(include=["documents", "metadatas"])
+                index = BM25Index()
+                index.add(zip(data.get("documents") or [], data.get("metadatas") or []))
+                self._bm25_index = index
+                logger.info(f"BM25 index built over {len(index)} chunks")
+            where = {key: value for key, value in (filters or {}).items() if not isinstance(value, dict)}
+            hits = self._bm25_index.search(query_text, k=k, where=where or None)
+            return [Document(page_content=h.content, metadata=dict(h.metadata, bm25_score=round(h.score, 4)))
+                    for h in hits]
+        except Exception as e:
+            logger.warning(f"BM25 keyword search unavailable, using fallback: {e}")
+            return None
+
     def _simulate_keyword_search(self, query_text: str, filters: Optional[Dict[str, Any]], k: int) -> List[Document]:
         """Enhanced keyword search with SQL-specific term matching.
         

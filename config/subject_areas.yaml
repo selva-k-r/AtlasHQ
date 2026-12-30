@@ -1,0 +1,32 @@
+# Subject-area catalog for the router. Each area tags chunks at ingest (by file
+# path, docs section or dbt model prefix) and is matched against questions by
+# keywords. Owner of this list: the AtlasHQ maintainer (decide per deployment).
+min_confidence: 0.5
+
+subject_areas:
+  - name: quality_measures
+    description: Quality measures (HEDIS-style) and their definitions
+    keywords: [quality measure, quality measures, quality metric, quality metrics, hedis, measure, quality_measures]
+    path_patterns: ["*models/data_marts/quality_measures/*", "*quality_measures*"]
+    docs_sections: [data-marts]
+  - name: cms_hcc
+    description: CMS HCC risk adjustment and risk scores
+    keywords: [hcc, risk score, risk scores, risk adjustment, cms_hcc]
+    path_patterns: ["*cms_hcc*"]
+  - name: chronic_conditions
+    description: Chronic condition flags per patient
+    keywords: [chronic condition, chronic conditions, chronic_conditions]
+    path_patterns: ["*chronic_conditions*"]
+  - name: ed_classification
+    description: Emergency department visit classification (NYU algorithm)
+    keywords: [emergency department, ed visit, nyu, ed_classification]
+    path_patterns: ["*ed_classification*"]
+  - name: input_layer
+    description: Input layer tables that source data is mapped into
+    keywords: [input layer, input_layer, mapping, source data]
+    path_patterns: ["*input_layer*"]
+    docs_sections: [input-layer]
+  - name: terminology
+    description: Code sets and terminology (ICD-10, CPT, NDC and others)
+    keywords: [terminology, code set, icd-10, icd10, cpt, ndc, value set]
+    path_patterns: ["*terminology*", "*value_sets*"]

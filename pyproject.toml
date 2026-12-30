@@ -52,6 +52,8 @@ dependencies = [
     "faiss-cpu>=1.12.0",
     "chromadb>=1.3.4",
     "rank-bm25>=0.2.2",
+    "sqlglot>=25.0",                 # SQL parsing for structure-aware chunking
+    # Optional: presidio-analyzer and presidio-anonymizer for wider PII masking
     
     # Document processing
     "pdfplumber>=0.11.8",

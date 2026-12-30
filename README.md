@@ -82,3 +82,12 @@ tests/                  unit tests
 - Azure OpenAI is the only provider wired for embeddings and generation in the default config.
 - No authentication or per-document access control yet.
 - No licence file has been chosen yet.
+
+## Security, routing and freshness controls
+
+AtlasHQ filters every answer by the caller's groups before the model runs, masks PII at ingest, strips links to outside domains, routes questions to a subject area, Jira or git, and tracks source changes. [docs/requirements-coverage.md](docs/requirements-coverage.md) maps each design requirement to the code and says what still needs live access. Settings live under `atlashq:` in `config.yaml`.
+
+```bash
+python -m pytest tests/test_atlashq_controls.py   # offline unit tests
+python scripts/evaluate_security.py               # hard pass or fail security evals
+```

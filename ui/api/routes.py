@@ -57,8 +57,36 @@ def get_rag_system():
     from app import rag_system
     return rag_system
 
+def get_answer_service(rag_system):
+    """One SecureAnswerService per RAG system: access filter, routing, link guard, audit."""
+    service = getattr(rag_system, "_answer_service", None)
+    if service is None:
+        from src.rag_ing.answering import SecureAnswerService
+        from src.rag_ing.config.atlashq import load_atlashq_config
+        tools = load_atlashq_config()["tools"]
+        git_tool = jira_tool = None
+        if tools.get("git_repo_dir"):
+            from src.rag_ing.tools.git_history import GitHistory
+            git_tool = GitHistory(tools["git_repo_dir"])
+        if tools.get("jira_base_url"):
+            from src.rag_ing.tools.jira_status import JiraStatusTool
+            jira_tool = JiraStatusTool(tools["jira_base_url"])
+        service = SecureAnswerService(rag_system.query_retrieval, rag_system.llm_orchestration,
+                                      git_tool=git_tool, jira_tool=jira_tool)
+        rag_system._answer_service = service
+    return service
+
+
+def current_user(http_request: Request):
+    """Identity from the verified sign-in headers, never from the question text."""
+    from src.rag_ing.config.atlashq import load_atlashq_config
+    from src.rag_ing.security.identity import user_from_headers
+    trust = bool(load_atlashq_config()["security"].get("trust_platform_identity", False))
+    return user_from_headers(http_request.headers, trust)
+
+
 @router.post("/search", response_model=SearchResponse)
-async def search(request: SearchRequest):
+async def search(request: SearchRequest, http_request: Request):
     """
     Process search queries through the RAG system with enhanced response generation.
     """
@@ -71,39 +99,28 @@ async def search(request: SearchRequest):
         raise HTTPException(status_code=503, detail="RAG system not available")
     
     try:
-        # Use the query retrieval module's process_query method
-        query_result = rag_system.query_retrieval.process_query(request.query.strip())
-        
-        # Extract documents from the result
-        docs = query_result.get("documents", [])
-        
-        # Format document context for LLM
-        context_parts = []
-        for i, doc in enumerate(docs, 1):
-            source = doc.metadata.get('source', 'Unknown')
-            context_parts.append(f"--- Document {i} (Source: {source}) ---\n{doc.page_content}\n")
-        context = "\n".join(context_parts)
-        
-        # Generate LLM-powered response using the orchestrator
-        llm_result = rag_system.llm_orchestration.generate_response(
-            query=request.query.strip(),
-            context=context
-        )
-        
-        enhanced_response = llm_result.get("response", "Unable to generate response.")
-        
-        # Format sources for frontend
+        # Access filter, routing, honest misses, link guard and audit all happen in the service
+        user = current_user(http_request)
+        service = get_answer_service(rag_system)
+        answer = service.answer(request.query.strip(), user)
+        if answer["outcome"] == "error":
+            raise HTTPException(status_code=500, detail=answer["response"])
+        enhanced_response = answer["response"]
+        query_result = {"outcome": answer["outcome"], "route": answer.get("route")}
+        docs = answer["sources"]
+
+        # Format sources for frontend (only readable chunks reach this point)
         formatted_sources = []
         for source in docs:
             formatted_sources.append({
-                "content": source.page_content[:500] + "..." if len(source.page_content) > 500 else source.page_content,
-                "full_content": source.page_content,
-                "metadata": source.metadata,
-                "source": source.metadata.get('source', 'Unknown'),
-                "title": source.metadata.get('title', 'Unknown Document'),
-                "url": source.metadata.get('url', '#'),
-                "author": source.metadata.get('author', 'Unknown'),
-                "date": source.metadata.get('date', 'Unknown')
+                "content": source.get("label", ""),
+                "full_content": source.get("label", ""),
+                "metadata": {"chunk_id": source.get("chunk_id")},
+                "source": source.get("source") or "Unknown",
+                "title": source.get("label", "Unknown Document"),
+                "url": source.get("url") or "#",
+                "author": "Unknown",
+                "date": "Unknown"
             })
         
         # Calculate metrics
@@ -480,3 +497,47 @@ async def submit_feedback(feedback_data: Dict[str, Any]):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Feedback submission failed: {str(e)}")
+
+# --------------------------------------------------------------------------- #
+# Change tracking: push for speed (webhooks), pull as the safety net (scheduled sync)
+# --------------------------------------------------------------------------- #
+def _check_webhook_secret(http_request: Request) -> None:
+    expected = os.environ.get("ATLASHQ_WEBHOOK_SECRET", "")
+    if not expected or http_request.headers.get("x-atlashq-webhook-secret") != expected:
+        raise HTTPException(status_code=401, detail="Webhook secret missing or wrong")
+
+
+def _queue_change(event) -> Dict[str, Any]:
+    from pathlib import Path
+    queue = Path("data/change_events.jsonl")
+    queue.parent.mkdir(parents=True, exist_ok=True)
+    record = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in event.__dict__.items()}
+    record["received_at"] = datetime.utcnow().isoformat() + "Z"
+    with queue.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+    return record
+
+
+@router.post("/webhooks/confluence")
+async def confluence_webhook(http_request: Request):
+    """Confluence page and permission events. Deletes drop chunks; the rest queue an incremental sync."""
+    _check_webhook_secret(http_request)
+    from src.rag_ing.ingestion.change_tracking import parse_confluence_webhook
+    event = parse_confluence_webhook(await http_request.json())
+    if event is None:
+        return {"accepted": False, "reason": "event not tracked"}
+    return {"accepted": True, "queued": _queue_change(event)}
+
+
+@router.post("/webhooks/azure-devops")
+async def azure_devops_webhook(http_request: Request):
+    """Azure DevOps git.push service hook: queue only the changed files, main branch by default."""
+    _check_webhook_secret(http_request)
+    from src.rag_ing.config.atlashq import load_atlashq_config
+    from src.rag_ing.ingestion.change_tracking import parse_azure_devops_push, is_indexed_branch
+    event = parse_azure_devops_push(await http_request.json())
+    if event is None:
+        return {"accepted": False, "reason": "not a git.push event"}
+    if not is_indexed_branch(event, load_atlashq_config()["freshness"]["indexed_branches"]):
+        return {"accepted": False, "reason": f"branch {event.branch} is not indexed"}
+    return {"accepted": True, "queued": _queue_change(event)}

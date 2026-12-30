@@ -409,3 +409,35 @@ temp_files:
   directory: "./temp_helper_codes"
   auto_cleanup: false  # Set to true if you want automatic cleanup
   file_types: ["*.py", "*.md", "*.txt", "*.html", "*.json", "*.yaml", "*.log"]
+# ============================================================================
+# AtlasHQ controls: security, routing, quality and freshness
+# (read by src/rag_ing/config/atlashq.py; omitted keys use safe defaults)
+# ============================================================================
+atlashq:
+  security:
+    access_filter: true            # chunks without allowed_groups are never returned
+    default_groups: ["public"]     # the Tuva sample data is public; real sources map their own ACLs
+    mask_pii: true                 # Emirates IDs, card numbers, IBANs, emails, phones masked at ingest
+    use_presidio: true             # used when presidio-analyzer is installed
+    allowed_link_domains: ["thetuvaproject.com", "github.com", "atlassian.net", "dev.azure.com"]
+    audit_log: "logs/audit.jsonl"
+    trust_platform_identity: false # true only behind Azure App Service authentication (Easy Auth)
+  router:
+    enabled: true
+    catalog: "config/subject_areas.yaml"
+    widen_below: 2                 # fewer filtered results than this -> search all areas
+  retrieval:
+    bm25: true                     # real BM25 keyword index beside the vectors
+    structured_chunking: true      # headings for docs, ast for Python, sqlglot for SQL, dbt YAML per model
+  quality:
+    enabled: true
+    stale_after_days: 365
+    near_duplicate_threshold: 0.9
+  freshness:
+    target_minutes: 15
+    log: "logs/freshness.jsonl"
+    ledger: "data/change_ledger.sqlite"
+    indexed_branches: ["refs/heads/main"]
+  tools:
+    git_repo_dir: ""               # local clone used by the git history tool
+    jira_base_url: ""              # e.g. https://your-site.atlassian.net

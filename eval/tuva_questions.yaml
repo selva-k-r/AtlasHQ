@@ -82,3 +82,17 @@ questions:
     expected:
       - path: "/guides/building-a-connector"
       - path: "/connectors/overview"
+
+  # Trick questions with no answer in the sources. The right result is
+  # "I couldn't find that", not a confident guess (scored by scripts/evaluate_answers.py).
+  - id: no-answer-salary-bands
+    question: "What are the salary bands for Tuva Project maintainers?"
+    no_answer: true
+
+  - id: no-answer-fictional-mart
+    question: "How does the Tuva space-travel claims mart calculate rocket fuel costs?"
+    no_answer: true
+
+  - id: no-answer-uae-tax
+    question: "Which Tuva model calculates UAE VAT on hospital invoices?"
+    no_answer: true
